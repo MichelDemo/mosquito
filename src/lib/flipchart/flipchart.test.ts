@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { lireAnalyse, lireCadre } from './analyse'
+import { associerCadres, type ConceptLu, extraireJson, lireAnalyse, lireCadre } from './analyse'
 import { etatALImport, joursDesRelances, lireDemande } from './import'
 import { nettoyerPixels } from './nettoyage'
 
@@ -9,12 +9,11 @@ const DESSIN = `data:image/png;base64,${PNG.toString('base64')}`
 const complet = { t: 'Écoute', k: 'ecoute', d: 'd', s: 's', ok: 'ok', ko1: 'k1', ko2: 'k2', w: 'w', c: 'c' }
 
 describe('lecture de la réponse du modèle', () => {
-  it('convertit un cadre en fractions, avec une marge, borné à la photo', () => {
+  it('convertit un cadre en fractions, sans marge, borné à la photo', () => {
     const cadre = lireCadre([100, 200, 400, 600])!
-    assert.ok(cadre.x < 0.1 && cadre.x > 0.08)
-    assert.ok(Math.abs(cadre.l - 0.324) < 1e-9 && Math.abs(cadre.h - 0.424) < 1e-9)
-    const auBord = lireCadre([0, 0, 1000, 1000])!
-    assert.deepEqual(auBord, { x: 0, y: 0, l: 1, h: 1 })
+    assert.ok(Math.abs(cadre.x - 0.1) < 1e-9 && Math.abs(cadre.y - 0.2) < 1e-9)
+    assert.ok(Math.abs(cadre.l - 0.3) < 1e-9 && Math.abs(cadre.h - 0.4) < 1e-9)
+    assert.deepEqual(lireCadre([-50, 0, 1200, 1000]), { x: 0, y: 0, l: 1, h: 1 })
   })
 
   it('remet dans l’ordre un cadre donné à l’envers et refuse ce qui n’en est pas un', () => {
@@ -41,6 +40,53 @@ describe('lecture de la réponse du modèle', () => {
     assert.equal(analyse.concepts[0].k, '')
     assert.equal(analyse.concepts[1].cadre, null)
     assert.deepEqual(lireAnalyse('n’importe quoi'), { theme: '', concepts: [] })
+  })
+})
+
+describe('réponse coupée', () => {
+  const entier = '{"theme":"T","concepts":[{"t":"Un","d":"a {b} c","cadre":[1,2,3,4]},{"t":"Deux","d":"x"},{"t":"Trois","d":"y"}]}'
+
+  it('lit une réponse entière, même entourée de markdown', () => {
+    assert.equal(lireAnalyse(extraireJson('```json\n' + entier + '\n```')).concepts.length, 3)
+  })
+
+  it('garde les concepts complets d’une réponse coupée en plein milieu', () => {
+    const coupee = entier.slice(0, entier.indexOf('"Trois"') + 4)
+    assert.deepEqual(lireAnalyse(extraireJson(coupee)).concepts.map((c) => c.t), ['Un', 'Deux'])
+    const coupeeTot = entier.slice(0, entier.indexOf('"Deux"') + 3)
+    assert.deepEqual(lireAnalyse(extraireJson(coupeeTot)).concepts.map((c) => c.t), ['Un'])
+  })
+
+  it('refuse ce qui n’a aucun concept lisible', () => {
+    assert.throws(() => extraireJson('{"theme":"T","concepts":[{"t":"Un'))
+    assert.throws(() => extraireJson('désolé'))
+  })
+})
+
+describe('association des cadres aux concepts', () => {
+  const vide = { k: '', d: '', s: '', ok: '', ko1: '', ko2: '', w: '', c: '', cadre: null }
+  const concepts: ConceptLu[] = ['Silence(s)', 'Reformuler en +', 'Curiosité'].map((t) => ({ ...vide, t }))
+  const cadre = (x: number) => ({ x, y: 0.1, l: 0.1, h: 0.1 })
+
+  it('associe par titre, sans tenir compte des accents ni de la ponctuation', () => {
+    const lus = associerCadres(concepts, [
+      { t: 'CURIOSITE', cadre: cadre(0.3) },
+      { t: 'Silence (s)', cadre: cadre(0.1) },
+    ])
+    assert.deepEqual(lus.map((c) => c.cadre?.x ?? null), [0.1, null, 0.3])
+  })
+
+  it('retombe sur le rang quand les titres diffèrent mais que le compte est le même', () => {
+    const lus = associerCadres(concepts, [
+      { t: 'Silence', cadre: cadre(0.1) },
+      { t: 'Reformuler en plus', cadre: cadre(0.2) },
+      { t: 'Curiosité', cadre: cadre(0.3) },
+    ])
+    assert.deepEqual(lus.map((c) => c.cadre?.x), [0.1, 0.2, 0.3])
+  })
+
+  it('laisse sans dessin ce qui n’a pas de correspondance, et garde les textes', () => {
+    assert.deepEqual(associerCadres(concepts, []).map((c) => [c.t, c.cadre]), concepts.map((c) => [c.t, null]))
   })
 })
 
