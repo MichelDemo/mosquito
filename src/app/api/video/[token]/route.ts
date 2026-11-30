@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { eq } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { db } from '@/db'
-import { envois_participants, messages_planifies, videos } from '@/db/schema'
+import { envois_participants, messages_planifies, topics, videos } from '@/db/schema'
 import { signedVideoUrl } from '@/lib/storage'
 import { isUuid } from '@/lib/uuid'
 
@@ -23,7 +23,9 @@ export async function GET(
         .select({ video_id: messages_planifies.video_id, storage_path: videos.storage_path })
         .from(envois_participants)
         .innerJoin(messages_planifies, eq(messages_planifies.id, envois_participants.message_id))
-        .leftJoin(videos, eq(videos.id, messages_planifies.video_id))
+        .innerJoin(topics, eq(topics.id, messages_planifies.topic_id))
+        // La vidéo du message, sinon celle qui est associée au sujet (comme sur /v/[token]).
+        .leftJoin(videos, eq(videos.id, sql`coalesce(${messages_planifies.video_id}, ${topics.video_id})`))
         .where(eq(envois_participants.token, token))
         .limit(1)
     : []

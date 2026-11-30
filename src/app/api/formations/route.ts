@@ -3,6 +3,9 @@ import { asc, inArray } from 'drizzle-orm'
 import { db } from '@/db'
 import { formation_topics, formations, messages_planifies, participants, videos } from '@/db/schema'
 import { getUser } from '@/lib/auth/session'
+import { possiblesDesSujets } from '@/lib/piqure/envoi'
+import { supportParDefaut } from '@/lib/piqure/support'
+import { isUuid } from '@/lib/uuid'
 
 interface TopicPlanification {
   topic_id: string
@@ -62,6 +65,8 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const possibles = await possiblesDesSujets(body.topic_ids.filter(isUuid))
+
     // Formation, topics, participants et messages : tout est créé ou rien.
     const formationId = await db.transaction(async (tx) => {
       // 1. Create the formation
@@ -83,6 +88,7 @@ export async function POST(request: NextRequest) {
       const formationId = formation.id
 
       // 2. Create formation_topics (ordered)
+      // Support de départ : le pictogramme, sauf pour un sujet qui ne peut partir qu'en vidéo.
       await tx
         .insert(formation_topics)
         .values(
@@ -90,6 +96,7 @@ export async function POST(request: NextRequest) {
             formation_id: formationId,
             topic_id: topicId,
             ordre: index + 1,
+            support: supportParDefaut(possibles.get(topicId) ?? { picto: false, video: false }),
           }))
         )
         .catch((err) => {

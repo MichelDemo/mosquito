@@ -3,22 +3,64 @@
 import { useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { CheckCircle2, Clock, AlertCircle, Pencil, X, Save } from 'lucide-react'
+import { toast } from 'sonner'
+import { LIBELLES_SUPPORT, SUPPORTS, type Support, type SupportEnvoye } from '@/lib/piqure/support'
 import EnvoyerMaintenantButton from './EnvoyerMaintenantButton'
 import DeleteMessageButton from './DeleteMessageButton'
 
 type MessageStatut = 'en_attente' | 'envoye' | 'erreur'
+type Possibles = { picto: boolean; video: boolean }
 
-interface RelanceMessage {
+export interface RelancePlanning {
   id: string
   relance_numero: number
   statut: MessageStatut
   jours_apres_formation: number | null
+  /** Vidéo qui partirait avec un support vidéo. */
   video_titre: string | null
+  support_force: SupportEnvoye | null
+  possibles: Possibles
+  /** Ce qui partira à l'envoi : un support, ou rien tant qu'un contenu manque. */
+  envoi: { support: SupportEnvoye; repli: boolean } | { support: null; raison: string }
 }
 
 interface Props {
+  formationId: string
+  topicId: string
   topicTitre: string
-  relances: RelanceMessage[]
+  /** Support du sujet dans cette formation. */
+  support: Support
+  possibles: Possibles
+  relances: RelancePlanning[]
+}
+
+/** Pourquoi un support ne peut pas être choisi, pour griser l'option et le dire. */
+function empechement(support: Support, possibles: Possibles): string | null {
+  if (support !== 'video' && !possibles.picto) return 'Concept non validé'
+  if (support !== 'picto' && !possibles.video) return 'Aucune vidéo pour ce sujet'
+  return null
+}
+
+function BadgeEnvoi({ relance }: { relance: RelancePlanning }) {
+  const { envoi } = relance
+  if (envoi.support === null) {
+    return (
+      <span title={envoi.raison} className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+        Ne partira pas
+      </span>
+    )
+  }
+  if (envoi.support === 'picto') {
+    return (
+      <span
+        title={envoi.repli ? 'La vidéo n’est plus disponible : la piqûre partira en pictogramme.' : undefined}
+        className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800"
+      >
+        Pictogramme{envoi.repli ? ' (repli)' : ''}
+      </span>
+    )
+  }
+  return <span className="inline-flex px-2 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-800">Vidéo</span>
 }
 
 function MessageStatutBadge({ statut }: { statut: MessageStatut }) {
@@ -43,11 +85,30 @@ function MessageStatutBadge({ statut }: { statut: MessageStatut }) {
   )
 }
 
-export default function PlanningTopicGroup({ topicTitre, relances }: Props) {
+export default function PlanningTopicGroup({ formationId, topicId, topicTitre, support, possibles, relances }: Props) {
   const router = useRouter()
   const [editing, setEditing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [changement, setChangement] = useState(false)
+
+  /** Change le support du sujet (url de la formation) ou force celui d'un message. */
+  async function changerSupport(url: string, corps: object) {
+    setChangement(true)
+    try {
+      const res = await fetch(url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(corps) })
+      const data = await res.json()
+      if (!res.ok) {
+        toast.error(data.error ?? 'Une erreur est survenue.')
+        return
+      }
+      router.refresh()
+    } catch {
+      toast.error('Erreur réseau.')
+    } finally {
+      setChangement(false)
+    }
+  }
 
   // Local edit state: jours values for each relance (indexed 0-2)
   const sorted = [...relances].sort((a, b) => a.relance_numero - b.relance_numero)
@@ -100,8 +161,27 @@ export default function PlanningTopicGroup({ topicTitre, relances }: Props) {
   return (
     <div className="bg-white border border-gray-200 rounded-lg overflow-hidden">
       {/* Topic header */}
-      <div className="flex items-center justify-between px-4 py-3 bg-gray-50 border-b border-gray-100">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 bg-gray-50 border-b border-gray-100">
         <h3 className="text-sm font-semibold text-gray-900">{topicTitre}</h3>
+        <label className="ml-auto flex items-center gap-2 text-xs text-gray-600">
+          Support
+          <select
+            value={support}
+            disabled={changement}
+            onChange={(e) => changerSupport(`/api/formations/${formationId}/supports`, { topic_id: topicId, support: e.target.value })}
+            className="border border-gray-200 rounded-md px-2 py-1 text-xs bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+          >
+            {SUPPORTS.map((s) => {
+              const raison = s === support ? null : empechement(s, possibles)
+              return (
+                <option key={s} value={s} disabled={raison !== null}>
+                  {LIBELLES_SUPPORT[s]}
+                  {raison ? ` — ${raison}` : ''}
+                </option>
+              )
+            })}
+          </select>
+        </label>
         {!editing ? (
           <button
             type="button"
@@ -192,9 +272,33 @@ export default function PlanningTopicGroup({ topicTitre, relances }: Props) {
                 {relanceLabels[i] ?? `Relance ${relance.relance_numero}`}
               </p>
               <p className="text-xs text-gray-400 truncate">
-                {relance.video_titre ?? '—'}
+                {relance.envoi.support === 'video' ? (relance.video_titre ?? '—') : relance.envoi.support === 'picto' ? 'Quiz à pictogramme' : '—'}
               </p>
             </div>
+
+            {relance.statut !== 'envoye' && (
+              <>
+                <BadgeEnvoi relance={relance} />
+                <select
+                  aria-label={`Support de la relance ${relance.relance_numero}`}
+                  value={relance.support_force ?? ''}
+                  disabled={changement}
+                  onChange={(e) => changerSupport(`/api/messages-planifies/${relance.id}`, { support_force: e.target.value || null })}
+                  className="border border-gray-200 rounded-md px-1.5 py-1 text-xs text-gray-600 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50"
+                >
+                  <option value="">Selon le sujet</option>
+                  {(['picto', 'video'] as const).map((s) => {
+                    const raison = s === relance.support_force ? null : empechement(s, relance.possibles)
+                    return (
+                      <option key={s} value={s} disabled={raison !== null}>
+                        Forcer : {LIBELLES_SUPPORT[s]}
+                        {raison ? ` — ${raison}` : ''}
+                      </option>
+                    )
+                  })}
+                </select>
+              </>
+            )}
 
             <div className="text-xs text-gray-500 shrink-0 tabular-nums">
               J+{relance.jours_apres_formation ?? '?'}

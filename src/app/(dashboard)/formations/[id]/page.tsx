@@ -10,11 +10,16 @@ import {
   participants as participantsTable,
 } from '@/db/schema'
 import { getUser } from '@/lib/auth/session'
+import { possiblesDesSujets, resoudreMessages } from '@/lib/piqure/envoi'
+import { estSupport, type Support, supportParDefaut } from '@/lib/piqure/support'
 import { isUuid } from '@/lib/uuid'
+import Link from 'next/link'
 import {
+  AlertTriangle,
   Users,
   Calendar,
   BarChart3,
+  Type,
 } from 'lucide-react'
 import { Tabs } from './Tabs'
 import EditFormationModal from './EditFormationModal'
@@ -24,7 +29,8 @@ import DeleteParticipantButton from './DeleteParticipantButton'
 import EditParticipantModal from './EditParticipantModal'
 import TerminerButton from './TerminerButton'
 import ActivateButton from './ActivateButton'
-import PlanningTopicGroup from './PlanningTopicGroup'
+import PlanningTopicGroup, { type RelancePlanning } from './PlanningTopicGroup'
+import SupportFormation from './SupportFormation'
 import AutoEvalFormation from './AutoEvalFormation'
 
 type FormationStatut = 'brouillon' | 'active' | 'terminee'
@@ -99,6 +105,12 @@ export default async function FormationDetailPage({
     where: eq(messages_planifies.formation_id, params.id),
     orderBy: asc(messages_planifies.numero_ordre),
   })
+
+  // Support de chaque message (pictogramme, vidéo, ou bloqué) et ce que chaque sujet permet.
+  const [resolus, sujetsPossibles] = await Promise.all([
+    resoudreMessages(messages.map((m) => m.id)),
+    possiblesDesSujets(Array.from(new Set(messages.map((m) => m.topic_id)))),
+  ])
 
   // Fetch auto-eval data
   const [totalCriteres, evalCompletes] = await Promise.all([
@@ -206,8 +218,8 @@ export default async function FormationDetailPage({
             content: (
               <PlanningTab
                 formationId={params.id}
-                messages={(messages as any[]) ?? []}
                 messageCount={messageCount}
+                groupes={grouperParSujet(messages, resolus, sujetsPossibles)}
               />
             ),
           },
@@ -333,88 +345,117 @@ function ParticipantsTab({
 // Planning tab
 // ---------------------------------------------------------------------------
 
-interface PlanningMessage {
-  id: string
-  numero_ordre: number
-  statut: string
-  type_planification: string
-  date_envoi: string | null
-  jours_apres_formation: number | null
-  topic_id: string | null
-  relance_numero: number | null
-  topics: { titre: string } | null
-  videos: { titre: string } | null
-}
-
-interface TopicGroup {
+interface GroupeSujet {
   topic_id: string
   topic_titre: string
-  relances: {
+  /** Support du sujet dans la formation. */
+  support: Support
+  /** Ce que le sujet permet : pictogramme validé, vidéo associée prête. */
+  possibles: { picto: boolean; video: boolean }
+  relances: RelancePlanning[]
+}
+
+/** Regroupe les messages par sujet, dans l'ordre du planning, avec ce que chacun enverra. */
+function grouperParSujet(
+  messages: {
     id: string
-    relance_numero: number
     statut: string
     jours_apres_formation: number | null
-    video_titre: string | null
-  }[]
+    topic_id: string
+    relance_numero: number | null
+    topics: { titre: string } | null
+  }[],
+  resolus: Awaited<ReturnType<typeof resoudreMessages>>,
+  sujetsPossibles: Awaited<ReturnType<typeof possiblesDesSujets>>
+): GroupeSujet[] {
+  const groupes = new Map<string, GroupeSujet>()
+  for (const msg of messages) {
+    const resolu = resolus.get(msg.id)
+    if (!resolu) continue
+    if (!groupes.has(msg.topic_id)) {
+      const possibles = sujetsPossibles.get(msg.topic_id) ?? { picto: false, video: false }
+      groupes.set(msg.topic_id, {
+        topic_id: msg.topic_id,
+        topic_titre: msg.topics?.titre ?? '—',
+        support: estSupport(resolu.supportSujet) ? resolu.supportSujet : supportParDefaut(possibles),
+        possibles: { picto: possibles.picto, video: possibles.video },
+        relances: [],
+      })
+    }
+    const { resolution } = resolu
+    groupes.get(msg.topic_id)!.relances.push({
+      id: msg.id,
+      relance_numero: msg.relance_numero ?? 1,
+      statut: msg.statut as RelancePlanning['statut'],
+      jours_apres_formation: msg.jours_apres_formation,
+      video_titre: resolu.video?.titre ?? null,
+      support_force: resolu.supportForce === 'picto' || resolu.supportForce === 'video' ? resolu.supportForce : null,
+      possibles: resolu.possibles,
+      envoi:
+        resolution.support === null
+          ? { support: null, raison: resolution.raison }
+          : { support: resolution.support, repli: resolution.repli },
+    })
+  }
+  return Array.from(groupes.values())
 }
 
 function PlanningTab({
   formationId,
-  messages,
   messageCount,
+  groupes,
 }: {
   formationId: string
-  messages: PlanningMessage[]
   messageCount: number
+  groupes: GroupeSujet[]
 }) {
-  // Group messages by topic_id, preserving topic order
-  const groupMap = new Map<string, TopicGroup>()
-  for (const msg of messages) {
-    const tid = msg.topic_id ?? '__unknown__'
-    if (!groupMap.has(tid)) {
-      groupMap.set(tid, {
-        topic_id: tid,
-        topic_titre: msg.topics?.titre ?? '—',
-        relances: [],
-      })
-    }
-    groupMap.get(tid)!.relances.push({
-      id: msg.id,
-      relance_numero: msg.relance_numero ?? 1,
-      statut: msg.statut,
-      jours_apres_formation: msg.jours_apres_formation,
-      video_titre: msg.videos?.titre ?? null,
-    })
-  }
-  const groups = Array.from(groupMap.values())
+  const bloques = groupes.flatMap((g) => g.relances).filter((r) => r.statut === 'en_attente' && r.envoi.support === null).length
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
         <p className="text-sm text-gray-500">
-          {groups.length} topic(s) — {messageCount} relance(s) planifiée(s)
+          {groupes.length} topic(s) — {messageCount} relance(s) planifiée(s)
         </p>
-        <AddMessageModal formationId={formationId} messageCount={messageCount} />
+        <div className="flex flex-wrap items-center gap-2">
+          <Link
+            href={`/formations/${formationId}/textes`}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-sm font-medium text-gray-600 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 transition-colors"
+          >
+            <Type className="h-4 w-4" />
+            Textes des piqûres
+          </Link>
+          {groupes.length > 0 && <SupportFormation formationId={formationId} />}
+          <AddMessageModal formationId={formationId} messageCount={messageCount} />
+        </div>
       </div>
 
+      {bloques > 0 && (
+        <div role="alert" className="mb-4 flex items-start gap-2 text-sm text-red-800 bg-red-50 border border-red-200 rounded-lg px-4 py-3">
+          <AlertTriangle className="h-4 w-4 mt-0.5 flex-none" />
+          <p>
+            {bloques} relance(s) ne partiront pas : le concept n&apos;est pas validé et aucune vidéo n&apos;est prête. Validez le concept dans la
+            bibliothèque, ou changez de support ci-dessous.
+          </p>
+        </div>
+      )}
+
       <div className="space-y-4">
-        {groups.length === 0 && (
+        {groupes.length === 0 && (
           <div className="text-center py-12 text-gray-400">
             <Calendar className="h-10 w-10 mx-auto mb-3 opacity-40" />
             <p className="text-sm">Aucun message planifié.</p>
           </div>
         )}
-        {groups.map((group) => (
+        {groupes.map((groupe) => (
           <PlanningTopicGroup
-            key={group.topic_id}
-            topicTitre={group.topic_titre}
-            relances={group.relances as {
-              id: string
-              relance_numero: number
-              statut: 'en_attente' | 'envoye' | 'erreur'
-              jours_apres_formation: number | null
-              video_titre: string | null
-            }[]}
+            key={groupe.topic_id}
+            formationId={formationId}
+            topicId={groupe.topic_id}
+            topicTitre={groupe.topic_titre}
+            support={groupe.support}
+            possibles={groupe.possibles}
+            relances={groupe.relances}
           />
         ))}
       </div>

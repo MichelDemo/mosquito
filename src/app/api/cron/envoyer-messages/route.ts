@@ -3,6 +3,7 @@ import { and, eq, ne } from 'drizzle-orm'
 import { db } from '@/db'
 import { envois_participants, messages_planifies } from '@/db/schema'
 import { envoyerEmailRappel, envoyerWhatsAppRappel } from '@/lib/email/brevo'
+import { journaliserResolution, resoudreMessages } from '@/lib/piqure/envoi'
 
 // Lit la base à chaque appel : jamais de mise en cache statique de la réponse.
 export const dynamic = 'force-dynamic'
@@ -24,6 +25,7 @@ export async function GET(request: NextRequest) {
 
   let traites = 0
   let erreurs = 0
+  let bloques = 0
 
   try {
     // Récupérer les messages en attente avec les données associées
@@ -42,7 +44,6 @@ export async function GET(request: NextRequest) {
         with: {
           formations: { columns: { nom: true, date_formation: true } },
           topics: { columns: { titre: true } },
-          videos: { columns: { titre: true, vimeo_id: true } },
         },
         where: eq(messages_planifies.statut, 'en_attente'),
       })
@@ -52,15 +53,18 @@ export async function GET(request: NextRequest) {
     }
 
     if (messages.length === 0) {
-      return NextResponse.json({ traites: 0, erreurs: 0, message: 'Aucun message à traiter.' })
+      return NextResponse.json({ traites: 0, erreurs: 0, bloques: 0, message: 'Aucun message à traiter.' })
     }
+
+    // Support de chaque message : pictogramme, vidéo, ou rien tant qu'un contenu manque.
+    const resolus = await resoudreMessages(messages.map((m) => m.id))
 
     for (const message of messages) {
       const formation = message.formations
       const topic = message.topics
-      const video = message.videos
+      const resolu = resolus.get(message.id)
 
-      if (!formation || !topic || !video) {
+      if (!formation || !topic || !resolu) {
         console.warn(`Message ${message.id}: données manquantes, ignoré.`)
         continue
       }
@@ -84,6 +88,18 @@ export async function GET(request: NextRequest) {
       }
 
       if (!doitEnvoyer) continue
+
+      // Vidéo indisponible : repli sur le pictogramme, noté au journal. Sans pictogramme
+      // validé non plus, rien ne part : le message reste en attente et l'incident est signalé
+      // au formateur (tableau de bord et onglet Planning) jusqu'à ce que le contenu soit prêt.
+      await journaliserResolution(message, resolu)
+      const { support } = resolu.resolution
+      if (support === null) {
+        console.warn(`Message ${message.id}: bloqué — ${resolu.resolution.raison}`)
+        bloques++
+        continue
+      }
+      const video = support === 'video' ? resolu.video : null
 
       // Récupérer les envois en attente pour ce message
       // Exclure les destinataires désabonnés (sinon le lien « Ne plus recevoir »
@@ -157,9 +173,10 @@ export async function GET(request: NextRequest) {
               },
               formation: { nom: formation.nom },
               topic: { titre: topic.titre },
-              video: { titre: video.titre },
+              video,
               token: envoi.token,
               dateEnvoi: today,
+              support,
             })
             envoiOk = true
           } catch (emailErr) {
@@ -179,8 +196,9 @@ export async function GET(request: NextRequest) {
               },
               formation: { nom: formation.nom },
               topic: { titre: topic.titre },
-              video: { titre: video.titre },
+              video,
               token: envoi.token,
+              support,
             })
             envoiOk = true
           } catch (waErr) {
@@ -194,6 +212,9 @@ export async function GET(request: NextRequest) {
             .set({
               statut: 'envoye',
               envoye_le: new Date().toISOString(),
+              // Figé à l'envoi : le lien reçu ouvre toujours la même page, même si le support
+              // du sujet change ensuite.
+              support,
             })
             .where(eq(envois_participants.id, envoi.id))
           traites++
@@ -219,7 +240,7 @@ export async function GET(request: NextRequest) {
         .where(eq(messages_planifies.id, message.id))
     }
 
-    return NextResponse.json({ traites, erreurs })
+    return NextResponse.json({ traites, erreurs, bloques })
   } catch (err) {
     console.error('Erreur cron envoyer-messages:', err)
     return NextResponse.json(

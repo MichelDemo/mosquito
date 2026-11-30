@@ -3,11 +3,13 @@ export const dynamic = 'force-dynamic'
 import { redirect } from 'next/navigation'
 import { and, desc, eq, inArray } from 'drizzle-orm'
 import { db } from '@/db'
-import { envois_participants, formations, messages_planifies, participants, topics } from '@/db/schema'
+import { envois_participants, formations, journal, messages_planifies, participants, topics } from '@/db/schema'
 import { formationsDuFormateur } from '@/db/ownership'
 import { getUser } from '@/lib/auth/session'
+import { resoudreMessages } from '@/lib/piqure/envoi'
 import { formatDate, statutBadgeClass } from '@/lib/utils'
-import { BookOpen, GraduationCap, Send, Users } from 'lucide-react'
+import Link from 'next/link'
+import { AlertTriangle, BookOpen, GraduationCap, Send, Users } from 'lucide-react'
 
 export default async function TableauDeBordPage() {
   const user = await getUser()
@@ -46,6 +48,41 @@ export default async function TableauDeBordPage() {
       .orderBy(desc(formations.created_at))
       .limit(5),
   ])
+
+  // Incidents d'envoi des formations du formateur : message bloqué (à corriger) ou piqûre
+  // repliée sur le pictogramme. Un blocage est « à corriger » tant que le message n'est pas
+  // parti ET que rien ne peut partir aujourd'hui ; une fois la cause levée, il attend l'envoi.
+  const lignesJournal = await db
+    .select({
+      id: journal.id,
+      type: journal.type,
+      detail: journal.detail,
+      cree_le: journal.cree_le,
+      formation_id: formations.id,
+      formation: formations.nom,
+      message_id: journal.message_id,
+      messageStatut: messages_planifies.statut,
+    })
+    .from(journal)
+    .innerJoin(formations, eq(formations.id, journal.formation_id))
+    .innerJoin(messages_planifies, eq(messages_planifies.id, journal.message_id))
+    .where(eq(formations.formateur_id, user.id))
+    .orderBy(desc(journal.cree_le))
+    .limit(10)
+  const enAttente = lignesJournal.filter((i) => i.type === 'envoi_bloque' && i.messageStatut === 'en_attente')
+  const resolus = await resoudreMessages(enAttente.flatMap((i) => (i.message_id ? [i.message_id] : [])))
+  const incidents = lignesJournal.map((i) => {
+    const etat: 'repli' | 'bloque' | 'pret' | 'resolu' =
+      i.type === 'repli_picto'
+        ? 'repli'
+        : i.messageStatut !== 'en_attente'
+          ? 'resolu'
+          : resolus.get(i.message_id ?? '')?.resolution.support === null
+            ? 'bloque'
+            : 'pret'
+    return { ...i, etat }
+  })
+  const aCorriger = incidents.filter((i) => i.etat === 'bloque')
 
   const stats = [
     {
@@ -102,6 +139,50 @@ export default async function TableauDeBordPage() {
           </div>
         ))}
       </div>
+
+      {/* Incidents d'envoi */}
+      {incidents.length > 0 && (
+        <div className={`bg-white rounded-xl shadow-sm mb-10 ${aCorriger.length > 0 ? 'ring-1 ring-red-200' : ''}`}>
+          <div className="flex items-center gap-2 px-6 py-4 border-b border-gray-100">
+            <AlertTriangle className={`h-5 w-5 ${aCorriger.length > 0 ? 'text-red-600' : 'text-gray-400'}`} />
+            <h2 className="text-base font-semibold text-gray-900">Journal des envois</h2>
+            {aCorriger.length > 0 && (
+              <span className="ml-auto inline-flex px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800">
+                {aCorriger.length} à corriger
+              </span>
+            )}
+          </div>
+          <ul className="divide-y divide-gray-100">
+            {incidents.map((i) => {
+              const libelle = {
+                repli: 'Repli sur le pictogramme',
+                bloque: 'Message bloqué',
+                pret: 'Corrigé, part au prochain envoi',
+                resolu: 'Blocage résolu',
+              }[i.etat]
+              const couleur = {
+                repli: 'bg-amber-100 text-amber-800',
+                bloque: 'bg-red-100 text-red-800',
+                pret: 'bg-green-100 text-green-800',
+                resolu: 'bg-gray-100 text-gray-600',
+              }[i.etat]
+              return (
+                <li key={i.id} className="flex flex-wrap items-center gap-x-4 gap-y-1 px-6 py-3 text-sm">
+                  <span
+                    className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${couleur}`}>
+                    {libelle}
+                  </span>
+                  <span className="flex-1 min-w-0 text-gray-800">{i.detail}</span>
+                  <Link href={`/formations/${i.formation_id}`} className="text-blue-700 hover:underline">
+                    {i.formation}
+                  </Link>
+                  <span className="text-xs text-gray-400">{formatDate(i.cree_le)}</span>
+                </li>
+              )
+            })}
+          </ul>
+        </div>
+      )}
 
       {/* Recent formations */}
       <div className="bg-white rounded-xl shadow-sm">

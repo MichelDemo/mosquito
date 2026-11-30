@@ -1,7 +1,7 @@
-import { notFound } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { and, asc, eq, isNull } from 'drizzle-orm'
 import { db } from '@/db'
-import { envois_participants, quiz_questions } from '@/db/schema'
+import { envois_participants, quiz_questions, videos } from '@/db/schema'
 import { isUuid } from '@/lib/uuid'
 import QuizSection from './QuizSection'
 import VideoPlayer from '@/components/VideoPlayer'
@@ -24,14 +24,14 @@ export default async function PageVideo({ params }: PageProps) {
 
   // Envoi → participant, et message → formation, topic, vidéo
   const envoi = await db.query.envois_participants.findFirst({
-    columns: { id: true, quiz_complete: true, participant_id: true, message_id: true, envoye_le: true },
+    columns: { id: true, quiz_complete: true, participant_id: true, message_id: true, envoye_le: true, support: true },
     with: {
       participants: { columns: { prenom: true, nom: true } },
       messages_planifies: {
         columns: { topic_id: true, video_id: true, formation_id: true },
         with: {
           formations: { columns: { nom: true } },
-          topics: { columns: { titre: true } },
+          topics: { columns: { titre: true, video_id: true } },
           videos: { columns: { titre: true, vimeo_id: true, storage_path: true } },
         },
       },
@@ -40,6 +40,8 @@ export default async function PageVideo({ params }: PageProps) {
   })
 
   if (!envoi) notFound()
+  // Un envoi parti en pictogramme se lit sur sa propre page.
+  if (envoi.support === 'picto') redirect(`/p/${token}`)
 
   const participant = envoi.participants
   const msg = envoi.messages_planifies
@@ -48,7 +50,18 @@ export default async function PageVideo({ params }: PageProps) {
 
   const formation = msg.formations
   const topic = msg.topics
-  const video = msg.videos
+  // La vidéo du message, sinon celle qui est associée au sujet.
+  const video =
+    msg.videos ??
+    (topic?.video_id
+      ? (
+          await db
+            .select({ titre: videos.titre, vimeo_id: videos.vimeo_id, storage_path: videos.storage_path })
+            .from(videos)
+            .where(eq(videos.id, topic.video_id))
+            .limit(1)
+        )[0]
+      : null)
 
   if (!formation || !topic || !video) notFound()
 

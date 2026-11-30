@@ -10,6 +10,7 @@ interface Formation {
   description: string | null
   date_formation: string | null
   statut: string
+  mise_en_situation: boolean
 }
 
 interface Props {
@@ -24,10 +25,12 @@ export default function EditFormationModal({ formation }: Props) {
   const [dateFormation, setDateFormation] = useState(
     formation.date_formation ? formation.date_formation.slice(0, 10) : ''
   )
+  const [miseEnSituation, setMiseEnSituation] = useState(formation.mise_en_situation)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   function openModal() {
+    setMiseEnSituation(formation.mise_en_situation)
     setNom(formation.nom)
     setDescription(formation.description ?? '')
     setDateFormation(formation.date_formation ? formation.date_formation.slice(0, 10) : '')
@@ -56,6 +59,7 @@ export default function EditFormationModal({ formation }: Props) {
           nom: nom.trim(),
           description: description.trim() || null,
           date_formation: dateFormation || null,
+          mise_en_situation: miseEnSituation,
         }),
       })
       const data = await res.json()
@@ -145,6 +149,21 @@ export default function EditFormationModal({ formation }: Props) {
                   onChange={(e) => setDateFormation(e.target.value)}
                   className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
                 />
+              </div>
+
+              <div>
+                <label className="flex items-start gap-2 text-sm text-gray-700">
+                  <input
+                    type="checkbox"
+                    checked={miseEnSituation}
+                    onChange={(e) => setMiseEnSituation(e.target.checked)}
+                    className="mt-0.5"
+                  />
+                  <span>
+                    Piqûres à pictogramme : proposer une mise en situation avant le plan ou le défi
+                    <span className="block text-xs text-gray-500">Une scène de conflit et trois réactions, dont une seule applique l&apos;outil.</span>
+                  </span>
+                </label>
               </div>
 
               <div className="flex justify-end gap-2 pt-2">
