@@ -15,8 +15,10 @@ export type Feuille = {
   toile: HTMLCanvasElement
   /** La même, en image affichable (pour le recadrage). */
   apercu: string
-  /** Photo d'origine réduite, envoyée à la lecture. */
+  /** Photo d'origine réduite, envoyée à la lecture des textes. */
   pourLecture: string
+  /** La même, recouverte d'une grille graduée de 0 à 1000 : envoyée au repérage des dessins. */
+  pourReperage: string
 }
 
 function toile(largeur: number, hauteur: number): HTMLCanvasElement {
@@ -35,6 +37,36 @@ function reduire(source: CanvasImageSource, largeur: number, hauteur: number, co
   return c
 }
 
+/** Trace sur la photo une grille graduée, dont le modèle se sert pour situer les dessins. */
+function graduer(photo: HTMLCanvasElement): string {
+  const c = toile(photo.width, photo.height)
+  const contexte = c.getContext('2d')!
+  contexte.drawImage(photo, 0, 0)
+  const taille = Math.round(Math.max(c.width, c.height) / 70)
+  contexte.font = `bold ${taille}px sans-serif`
+  contexte.lineJoin = 'round'
+  const ecrire = (texte: string, x: number, y: number) => {
+    contexte.lineWidth = taille / 3
+    contexte.strokeStyle = '#fff'
+    contexte.strokeText(texte, x, y)
+    contexte.fillStyle = '#003cc8'
+    contexte.fillText(texte, x, y)
+  }
+  for (let i = 1; i < 10; i++) {
+    const x = Math.round((c.width * i) / 10)
+    const y = Math.round((c.height * i) / 10)
+    contexte.fillStyle = 'rgba(0, 90, 255, 0.7)'
+    contexte.fillRect(x, 0, 1, c.height)
+    contexte.fillRect(0, y, c.width, 1)
+    const graduation = String(i * 100)
+    ecrire(graduation, x + 3, taille + 2)
+    ecrire(graduation, x + 3, c.height - 4)
+    ecrire(graduation, 3, y - 4)
+    ecrire(graduation, c.width - contexte.measureText(graduation).width - 3, y - 4)
+  }
+  return c.toDataURL('image/jpeg', 0.85)
+}
+
 export async function preparerFeuille(fichier: Blob): Promise<Feuille> {
   let image: ImageBitmap
   try {
@@ -43,14 +75,16 @@ export async function preparerFeuille(fichier: Blob): Promise<Feuille> {
     throw new Error('Ce fichier n’est pas une image lisible. Prenez la photo en JPEG ou en PNG.')
   }
   const travail = reduire(image, image.width, image.height, COTE_TRAVAIL)
-  const pourLecture = reduire(image, image.width, image.height, COTE_LECTURE).toDataURL('image/jpeg', 0.85)
+  const lecture = reduire(image, image.width, image.height, COTE_LECTURE)
+  const pourLecture = lecture.toDataURL('image/jpeg', 0.85)
+  const pourReperage = graduer(lecture)
   image.close()
 
   const contexte = travail.getContext('2d', { willReadFrequently: true })!
   const donnees = contexte.getImageData(0, 0, travail.width, travail.height)
   nettoyerPixels(donnees.data, travail.width, travail.height)
   contexte.putImageData(donnees, 0, 0)
-  return { toile: travail, apercu: travail.toDataURL('image/jpeg', 0.9), pourLecture }
+  return { toile: travail, apercu: travail.toDataURL('image/jpeg', 0.9), pourLecture, pourReperage }
 }
 
 /** Découpe un dessin dans la feuille nettoyée : PNG en data URL. */

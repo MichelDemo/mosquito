@@ -72,11 +72,11 @@ export default function Flipchart({ collections, formations }: Props) {
     try {
       setLecture('Préparation de la photo…')
       const feuille = await preparerFeuille(fichier)
-      setLecture('Lecture de la feuille… (jusqu’à une minute)')
+      setLecture('Lecture de la feuille… Comptez une minute pour une feuille bien remplie.')
       const reponse = await fetch('/api/flipchart/analyser', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ image: feuille.pourLecture }),
+        body: JSON.stringify({ image: feuille.pourLecture, grille: feuille.pourReperage }),
       })
       const corps = await reponse.json().catch(() => null)
       if (!reponse.ok) throw new Error(corps?.error ?? 'La lecture de la photo a échoué.')
@@ -239,6 +239,9 @@ export default function Flipchart({ collections, formations }: Props) {
             <h2 className="mt-8 text-lg font-semibold text-gray-900">
               {cartes.length} concept(s) à relire <span className="text-sm font-normal text-gray-500">· {complets} complet(s)</span>
             </h2>
+            <p className="mt-1 text-sm text-gray-600">
+              Vérifiez chaque dessin : s’il laisse voir une lettre du titre, touchez-le pour resserrer son cadre.
+            </p>
             <ul className="mt-3 space-y-3">
               {cartes.map((carte, rang) => {
                 const reste = manques(carte)
