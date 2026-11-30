@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server'
-import { asc, eq } from 'drizzle-orm'
+import { and, asc, eq, isNull } from 'drizzle-orm'
 import { db } from '@/db'
-import { videos } from '@/db/schema'
+import { topics, videos } from '@/db/schema'
 import { getUser } from '@/lib/auth/session'
 import { isUuid } from '@/lib/uuid'
 
@@ -91,17 +91,22 @@ export async function POST(request: NextRequest) {
 
     let video
     try {
-      ;[video] = await db
-        .insert(videos)
-        .values({
-          topic_id,
-          titre: titre.trim(),
-          vimeo_id: vimeo_id ? String(vimeo_id) : null,
-          storage_path: storage_path ?? null,
-          ordre: ordreNum,
-          duree_secondes: duree_secondes ? parseInt(String(duree_secondes), 10) : null,
-        })
-        .returning()
+      video = await db.transaction(async (tx) => {
+        const [creee] = await tx
+          .insert(videos)
+          .values({
+            topic_id,
+            titre: titre.trim(),
+            vimeo_id: vimeo_id ? String(vimeo_id) : null,
+            storage_path: storage_path ?? null,
+            ordre: ordreNum,
+            duree_secondes: duree_secondes ? parseInt(String(duree_secondes), 10) : null,
+          })
+          .returning()
+        // La première vidéo importée dans un sujet devient sa vidéo associée.
+        await tx.update(topics).set({ video_id: creee.id }).where(and(eq(topics.id, topic_id), isNull(topics.video_id)))
+        return creee
+      })
     } catch {
       return NextResponse.json(
         { error: 'Erreur lors de la création de la vidéo' },

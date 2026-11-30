@@ -88,6 +88,23 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
   }
 }
 
+// PATCH /api/videos/:id { statut } — archive une vidéo (elle ne part plus en piqûre) ou la réactive
+export async function PATCH(request: NextRequest, { params }: RouteParams) {
+  const user = await getUser()
+  if (!user) {
+    return NextResponse.json({ error: 'Vous devez être connecté pour effectuer cette action' }, { status: 401 })
+  }
+  const corps = await request.json().catch(() => null)
+  if (corps?.statut !== 'prete' && corps?.statut !== 'archivee') {
+    return NextResponse.json({ error: 'Statut invalide' }, { status: 400 })
+  }
+  const [video] = isUuid(params.id)
+    ? await db.update(videos).set({ statut: corps.statut }).where(eq(videos.id, params.id)).returning({ id: videos.id })
+    : []
+  if (!video) return NextResponse.json({ error: 'Vidéo introuvable' }, { status: 404 })
+  return NextResponse.json({ ok: true })
+}
+
 export async function DELETE(_request: NextRequest, { params }: RouteParams) {
   try {
     const user = await getUser()

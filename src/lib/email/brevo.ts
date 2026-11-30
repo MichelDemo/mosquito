@@ -1,13 +1,21 @@
+/** Une piqûre à pictogramme se lit sur /p/[token] ; une piqûre vidéo sur /v/[token]. */
+export type SupportRappel = 'picto' | 'video'
+
+function lienRappel(appUrl: string, token: string, support: SupportRappel | undefined): string {
+  return `${appUrl}/${support === 'picto' ? 'p' : 'v'}/${token}`
+}
+
 export interface SendRappelWhatsAppParams {
   destinataire: { prenom: string; nom: string; telephone: string }
   formation: { nom: string }
   topic: { titre: string }
-  video: { titre: string }
+  video: { titre: string } | null
   token: string
+  support?: SupportRappel
 }
 
 export async function envoyerWhatsAppRappel(params: SendRappelWhatsAppParams): Promise<void> {
-  const { destinataire, formation, topic, token } = params
+  const { destinataire, formation, topic, token, support } = params
 
   const apiKey = process.env.BREVO_API_KEY
   const senderNumber = process.env.BREVO_WHATSAPP_SENDER
@@ -19,7 +27,9 @@ export async function envoyerWhatsAppRappel(params: SendRappelWhatsAppParams): P
   if (!templateId) throw new Error('BREVO_WHATSAPP_TEMPLATE_ID non configurée.')
   if (!appUrl) throw new Error('NEXT_PUBLIC_APP_URL non configurée.')
 
-  const videoUrl = `${appUrl}/v/${token}`
+  const videoUrl = lienRappel(appUrl, token, support)
+  // Le titre d'un concept est la réponse de son quiz : il ne part pas dans le message.
+  const sujet = support === 'picto' ? 'un pictogramme à retrouver' : topic.titre
 
   // Normaliser le numéro : retirer espaces/tirets, remplacer 0 initial par 33
   let phone = destinataire.telephone.replace(/[\s\-\.]/g, '')
@@ -39,7 +49,7 @@ export async function envoyerWhatsAppRappel(params: SendRappelWhatsAppParams): P
       messageVars: [
         destinataire.prenom,
         formation.nom,
-        topic.titre,
+        sujet,
         videoUrl,
       ],
     }),
@@ -153,13 +163,16 @@ export interface SendRappelEmailParams {
   destinataire: { prenom: string; nom: string; email: string }
   formation: { nom: string }
   topic: { titre: string }
-  video: { titre: string }
+  /** Vide pour une piqûre à pictogramme. */
+  video: { titre: string } | null
   token: string
   dateEnvoi: Date
+  support?: SupportRappel
 }
 
 export async function envoyerEmailRappel(params: SendRappelEmailParams): Promise<void> {
-  const { destinataire, formation, topic, video, token } = params
+  const { destinataire, formation, topic, video, token, support } = params
+  const picto = support === 'picto'
 
   const appUrl = process.env.NEXT_PUBLIC_APP_URL
   const apiKey = process.env.BREVO_API_KEY
@@ -171,9 +184,27 @@ export async function envoyerEmailRappel(params: SendRappelEmailParams): Promise
     throw new Error('NEXT_PUBLIC_APP_URL non configurée.')
   }
 
-  const videoUrl = `${appUrl}/v/${token}`
+  const videoUrl = lienRappel(appUrl, token, support)
 
-  const subject = `Votre piqûre de rappel : ${topic.titre} - ${formation.nom}`
+  // Piqûre à pictogramme : le titre du concept est la réponse du quiz. Il ne figure donc ni
+  // dans l'objet ni dans le corps de l'e-mail.
+  const subject = picto
+    ? `Votre piqûre de rappel - ${formation.nom}`
+    : `Votre piqûre de rappel : ${topic.titre} - ${formation.nom}`
+  const presentation = picto
+    ? `Un dessin vu en formation vous attend : saurez-vous retrouver la technique qu'il représente ?
+                Comptez moins de deux minutes.`
+    : `Une vidéo sur le thème <strong style="color:#374151;">${topic.titre}</strong>
+                est disponible pour vous aider à consolider vos apprentissages :
+                <em>${video?.titre ?? ''}</em>.`
+  const bouton = picto ? 'Ouvrir ma piqûre de rappel' : 'Voir la vidéo'
+  const noteQuiz = picto
+    ? ''
+    : `<!-- Note quiz -->
+              <p style="margin:32px 0 0;font-size:14px;color:#9ca3af;line-height:1.6;text-align:center;">
+                Un quiz de compréhension vous attend sur la page vidéo.<br />
+                Testez vos connaissances en quelques secondes !
+              </p>`
 
   const htmlContent = `<!DOCTYPE html>
 <html lang="fr">
@@ -211,9 +242,7 @@ export async function envoyerEmailRappel(params: SendRappelEmailParams): Promise
                 <strong style="color:#374151;">${formation.nom}</strong>.
               </p>
               <p style="margin:0 0 32px;font-size:15px;color:#6b7280;line-height:1.6;">
-                Une vidéo sur le thème <strong style="color:#374151;">${topic.titre}</strong>
-                est disponible pour vous aider à consolider vos apprentissages :
-                <em>${video.titre}</em>.
+                ${presentation}
               </p>
 
               <!-- Bouton CTA -->
@@ -224,17 +253,13 @@ export async function envoyerEmailRappel(params: SendRappelEmailParams): Promise
                       href="${videoUrl}"
                       style="display:inline-block;background-color:#2563eb;color:#ffffff;font-size:16px;font-weight:700;text-decoration:none;padding:14px 36px;border-radius:8px;letter-spacing:0.3px;"
                     >
-                      Voir la vidéo
+                      ${bouton}
                     </a>
                   </td>
                 </tr>
               </table>
 
-              <!-- Note quiz -->
-              <p style="margin:32px 0 0;font-size:14px;color:#9ca3af;line-height:1.6;text-align:center;">
-                Un quiz de compréhension vous attend sur la page vidéo.<br />
-                Testez vos connaissances en quelques secondes !
-              </p>
+              ${noteQuiz}
             </td>
           </tr>
 

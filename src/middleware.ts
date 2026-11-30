@@ -5,9 +5,11 @@ import { SESSION_COOKIE, verifySession } from '@/lib/auth/jwt'
  * Routes publiques ne nécessitant pas d'authentification.
  * /connexion  : page de connexion
  * /v/*        : pages de visualisation de vidéo + quiz (accès par token)
+ * /p/*        : piqûres à pictogramme (accès par token), avec /api/piqure/* et les dessins
+ *               servis par /api/pictos/*
  */
 const ROUTES_PUBLIQUES = ['/connexion', '/api/desabonner', '/api/reporter']
-const PREFIXES_PUBLICS = ['/v/', '/desabonner/', '/preferences/', '/eval/', '/api/video/', '/api/eval/', '/api/cron/', '/api/quiz/']
+const PREFIXES_PUBLICS = ['/v/', '/p/', '/desabonner/', '/preferences/', '/eval/', '/api/video/', '/api/eval/', '/api/cron/', '/api/quiz/', '/api/piqure/', '/api/pictos/']
 
 function estRoutePublique(pathname: string): boolean {
   if (ROUTES_PUBLIQUES.includes(pathname)) return true

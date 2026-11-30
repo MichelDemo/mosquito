@@ -110,7 +110,10 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       }
     }
 
-    if (Object.keys(updates).length === 0) {
+    // Option des piqûres à pictogramme : une mise en situation avant le plan ou le défi.
+    const miseEnSituation = typeof body.mise_en_situation === 'boolean' ? { mise_en_situation: body.mise_en_situation as boolean } : {}
+
+    if (Object.keys(updates).length === 0 && !('mise_en_situation' in miseEnSituation)) {
       return NextResponse.json(
         { error: 'Aucun champ valide à mettre à jour.' },
         { status: 400 }
@@ -122,7 +125,7 @@ export async function PUT(request: NextRequest, { params }: RouteParams) {
       ;[updated] = await db
         .update(formations)
         // nom/statut à null sont refusés par la base (NOT NULL), comme avant.
-        .set(updates as Partial<typeof formations.$inferInsert>)
+        .set({ ...(updates as Partial<typeof formations.$inferInsert>), ...miseEnSituation })
         .where(eq(formations.id, params.id))
         .returning({ id: formations.id, nom: formations.nom, statut: formations.statut })
     } catch (error) {

@@ -23,6 +23,10 @@ type InformationsValues = z.infer<typeof informationsSchema>
 interface TopicWithVideos {
   id: string
   titre: string
+  collection: string | null
+  /** Le sujet peut partir en piqûre à pictogramme (concept validé, avec son dessin). */
+  picto_pret: boolean
+  video_prete: boolean
   videos: { id: string; titre: string; ordre: number }[]
 }
 
@@ -199,7 +203,15 @@ function StepTopics({
               />
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium text-gray-900">{topic.titre}</p>
-                <p className="text-xs text-gray-500">{topic.videos.length} vidéo(s)</p>
+                <p className="text-xs text-gray-500">
+                  {topic.collection ? `${topic.collection} · ` : ''}
+                  {topic.picto_pret
+                    ? 'Pictogramme prêt'
+                    : topic.video_prete
+                    ? 'Vidéo'
+                    : 'Ni pictogramme validé ni vidéo : ses relances ne partiront pas'}
+                  {topic.picto_pret && topic.video_prete ? ' · vidéo disponible' : ''}
+                </p>
               </div>
             </label>
           )
@@ -482,6 +494,9 @@ export default function NouvelleFormationPage() {
       const mapped: TopicWithVideos[] = (data as any[]).map((t) => ({
         id: t.id,
         titre: t.titre,
+        collection: t.collection ?? null,
+        picto_pret: t.picto_pret === true,
+        video_prete: t.video_prete === true,
         videos: Array.isArray(t.videos) ? t.videos : [],
       }))
       setTopicsLibrary(mapped)

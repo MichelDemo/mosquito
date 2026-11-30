@@ -4,6 +4,7 @@ import { db } from '@/db'
 import { envois_participants, messages_planifies } from '@/db/schema'
 import { getUser } from '@/lib/auth/session'
 import { envoyerEmailRappel, envoyerWhatsAppRappel } from '@/lib/email/brevo'
+import { journaliserResolution, resoudreMessages } from '@/lib/piqure/envoi'
 import { isUuid } from '@/lib/uuid'
 
 interface RouteContext {
@@ -40,7 +41,6 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
           with: {
             formations: { columns: { id: true, nom: true, formateur_id: true, date_formation: true } },
             topics: { columns: { titre: true } },
-            videos: { columns: { titre: true, vimeo_id: true } },
           },
           where: eq(messages_planifies.id, messageId),
         })
@@ -64,14 +64,23 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
     }
 
     const topic = message.topics
-    const video = message.videos
+    const resolu = (await resoudreMessages([message.id])).get(message.id)
 
-    if (!topic || !video) {
+    if (!topic || !resolu) {
       return NextResponse.json(
         { error: 'Données du message incomplètes.' },
         { status: 422 }
       )
     }
+
+    // Même règle que l'envoi quotidien : repli de la vidéo sur le pictogramme, et rien ne part
+    // si le sujet n'a ni vidéo prête ni pictogramme validé.
+    await journaliserResolution(message, resolu)
+    const { support } = resolu.resolution
+    if (support === null) {
+      return NextResponse.json({ error: `Envoi impossible. ${resolu.resolution.raison}` }, { status: 422 })
+    }
+    const video = support === 'video' ? resolu.video : null
 
     // Récupérer tous les envois non désabonnés pour ce message
     let envois
@@ -125,9 +134,10 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
             destinataire: { prenom: participant.prenom, nom: participant.nom, email: participant.email },
             formation: { nom: formation.nom },
             topic: { titre: topic.titre },
-            video: { titre: video.titre },
+            video,
             token: envoi.token,
             dateEnvoi: now,
+            support,
           })
           envoiOk = true
         } catch (emailErr) {
@@ -145,8 +155,9 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
             destinataire: { prenom: participant.prenom, nom: participant.nom, telephone: participant.telephone },
             formation: { nom: formation.nom },
             topic: { titre: topic.titre },
-            video: { titre: video.titre },
+            video,
             token: envoi.token,
+            support,
           })
           envoiOk = true
         } catch (waErr) {
@@ -159,7 +170,7 @@ export async function POST(request: NextRequest, { params }: RouteContext) {
       if (envoiOk) {
         await db
           .update(envois_participants)
-          .set({ statut: 'envoye', envoye_le: now.toISOString() })
+          .set({ statut: 'envoye', envoye_le: now.toISOString(), support })
           .where(eq(envois_participants.id, envoi.id))
         envoyes++
       } else {
