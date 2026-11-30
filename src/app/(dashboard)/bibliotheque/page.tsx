@@ -2,7 +2,7 @@ export const dynamic = 'force-dynamic'
 
 import { sujetsDeLaBibliotheque } from '@/db/queries'
 import Link from 'next/link'
-import { ClipboardList, Type } from 'lucide-react'
+import { Camera, ClipboardList, Type } from 'lucide-react'
 import TopicForm from './TopicForm'
 import ImportBibliotheque from './ImportBibliotheque'
 import ListeSujets from './ListeSujets'
@@ -26,7 +26,19 @@ export default async function BibliotequePage() {
           </div>
         </div>
 
-        <div className="grid sm:grid-cols-2 gap-4 mb-8">
+        <div className="grid sm:grid-cols-3 gap-4 mb-8">
+          <Link
+            href="/flipchart"
+            className="flex items-center gap-4 bg-white rounded-xl border border-gray-200 shadow-sm p-5 hover:shadow-md transition-shadow"
+          >
+            <div className="flex-shrink-0 w-10 h-10 bg-green-50 rounded-lg flex items-center justify-center">
+              <Camera className="h-5 w-5 text-green-600" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold text-gray-900">Importer un flipchart</p>
+              <p className="text-xs text-gray-500">Photographiez une feuille : ses dessins deviennent des concepts</p>
+            </div>
+          </Link>
           <Link
             href="/bibliotheque/textes"
             className="flex items-center gap-4 bg-white rounded-xl border border-gray-200 shadow-sm p-5 hover:shadow-md transition-shadow"

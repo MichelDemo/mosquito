@@ -10,7 +10,7 @@
     "build": "next build",
     "start": "node scripts/migrate.mjs && next start -p ${PORT:-3000}",
     "lint": "next lint",
-    "test": "node --import tsx --test src/lib/piqure/*.test.ts",
+    "test": "node --import tsx --test src/lib/piqure/*.test.ts src/lib/flipchart/*.test.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "node scripts/migrate.mjs",
     "set-password": "node scripts/set-password.mjs"
