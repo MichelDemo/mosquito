@@ -64,7 +64,7 @@ function manques(carte: Carte): string[] {
 export default function Flipchart({ collections, formations }: Props) {
   const feuilles = useRef<Feuille[]>([])
   const prochaineCle = useRef(1)
-  const file = useRef<{ cle: number; dessin: string }[]>([])
+  const file = useRef<{ cle: number; dessin: string; titre: string; voisins: string[] }[]>([])
   const enCours = useRef(0)
   const [cartes, setCartes] = useState<Carte[]>([])
   const [lecture, setLecture] = useState<string | null>(null)
@@ -115,7 +115,7 @@ export default function Flipchart({ collections, formations }: Props) {
         ouverte: false,
       }))
       setCartes((avant) => [...avant, ...nouvelles])
-      for (const carte of nouvelles) if (carte.dessin) redessiner(carte.cle, carte.dessin)
+      for (const carte of nouvelles) if (carte.dessin) redessiner(carte.cle, carte.dessin, carte.t, voisinsDe(carte, [...cartes, ...nouvelles]))
       setCollection((actuelle) => actuelle || analyse.theme)
     } catch (err) {
       setErreur(err instanceof Error ? err.message : 'La lecture de la photo a échoué.')
@@ -127,9 +127,12 @@ export default function Flipchart({ collections, formations }: Props) {
   const modifier = (cle: number, changement: Partial<Carte>) =>
     setCartes((avant) => avant.map((c) => (c.cle === cle ? { ...c, ...changement } : c)))
 
+  /** Titres des autres concepts : ils aident le redessin à distinguer deux concepts proches. */
+  const voisinsDe = (carte: Carte, toutes: Carte[] = cartes) => toutes.filter((c) => c.cle !== carte.cle && c.t.trim()).map((c) => c.t)
+
   /** Demande le redessin d'un dessin. Le résultat n'est gardé que si le dessin n'a pas changé entre-temps. */
-  function redessiner(cle: number, dessin: string) {
-    file.current.push({ cle, dessin })
+  function redessiner(cle: number, dessin: string, titre: string, voisins: string[]) {
+    file.current.push({ cle, dessin, titre, voisins })
     const avancer = () => {
       while (enCours.current < REDESSINS_DE_FRONT && file.current.length > 0) {
         const tache = file.current.shift()!
@@ -137,7 +140,7 @@ export default function Flipchart({ collections, formations }: Props) {
         fetch('/api/flipchart/sketchnote', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ dessin: tache.dessin }),
+          body: JSON.stringify({ dessin: tache.dessin, titre: tache.titre, voisins: tache.voisins }),
         })
           .then(async (reponse) => (reponse.ok ? ((await reponse.json()) as { croquis: Croquis }).croquis : null))
           .catch(() => null)
@@ -157,7 +160,7 @@ export default function Flipchart({ collections, formations }: Props) {
   function recadrer(carte: Carte, cadre: Cadre | null) {
     const dessin = cadre ? decouper(feuilles.current[carte.feuille], cadre) : null
     modifier(carte.cle, { cadre, dessin, croquis: null, redessin: 'attente' })
-    if (dessin) redessiner(carte.cle, dessin)
+    if (dessin) redessiner(carte.cle, dessin, carte.t, voisinsDe(carte))
   }
 
   function ajouter() {
@@ -379,7 +382,7 @@ export default function Flipchart({ collections, formations }: Props) {
                             type="button"
                             onClick={() => {
                               modifier(carte.cle, { croquis: null, redessin: 'attente' })
-                              redessiner(carte.cle, carte.dessin!)
+                              redessiner(carte.cle, carte.dessin!, carte.t, voisinsDe(carte))
                             }}
                             className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 font-medium text-blue-700 hover:bg-blue-50"
                           >
