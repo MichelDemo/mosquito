@@ -5,6 +5,7 @@ import { formation_topics, formations, messages_planifies, participants, videos 
 import { getUser } from '@/lib/auth/session'
 import { possiblesDesSujets } from '@/lib/piqure/envoi'
 import { supportParDefaut } from '@/lib/piqure/support'
+import { MAX_SUJETS_PAR_FORMATION } from '@/lib/limites'
 import { isUuid } from '@/lib/uuid'
 
 interface TopicPlanification {
@@ -58,9 +59,9 @@ export async function POST(request: NextRequest) {
       )
     }
 
-    if (body.topic_ids.length > 15) {
+    if (body.topic_ids.length > MAX_SUJETS_PAR_FORMATION) {
       return NextResponse.json(
-        { error: 'Maximum 15 topics par formation.' },
+        { error: `Maximum ${MAX_SUJETS_PAR_FORMATION} topics par formation.` },
         { status: 400 }
       )
     }

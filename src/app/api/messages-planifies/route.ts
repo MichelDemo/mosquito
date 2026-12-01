@@ -3,9 +3,8 @@ import { and, desc, eq } from 'drizzle-orm'
 import { db } from '@/db'
 import { envois_participants, formations, messages_planifies, participants } from '@/db/schema'
 import { getUser } from '@/lib/auth/session'
+import { MAX_MESSAGES_PAR_FORMATION as MAX_MESSAGES } from '@/lib/limites'
 import { isUuid } from '@/lib/uuid'
-
-const MAX_MESSAGES = 45
 
 export async function POST(request: NextRequest) {
   try {
