@@ -2,13 +2,16 @@
 
 import { useRef, useState } from 'react'
 import Link from 'next/link'
-import { ArrowLeft, Camera, ChevronDown, Crop, ImagePlus, Loader2, Plus, Trash2 } from 'lucide-react'
+import { ArrowLeft, Camera, ChevronDown, Crop, ImagePlus, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import type { Analyse, Cadre } from '@/lib/flipchart/analyse'
 import { decouper, type Feuille, preparerFeuille } from '@/lib/flipchart/image'
+import { type Croquis, rendreSketchnote } from '@/lib/flipchart/sketchnote'
 import Cadrage from './Cadrage'
 
 // Du flipchart à la formation, en trois temps : photographier la feuille, relire les concepts
 // que la lecture propose (titres, textes, cadre de chaque dessin), puis les importer.
+// Chaque dessin découpé est aussi redessiné au propre, en style « sketchnote » : c'est cette
+// version qui est importée, sauf si le formateur préfère garder le dessin d'origine.
 
 const TEXTES = [
   ['k', 'Réponses acceptées, séparées par des virgules', 1],
@@ -26,10 +29,22 @@ type Carte = Record<CleTexte, string> & {
   cle: number
   feuille: number
   cadre: Cadre | null
-  /** Dessin découpé (PNG, data URL) : c'est lui qui sera enregistré. */
+  /** Dessin découpé dans la photo (PNG, data URL). */
   dessin: string | null
+  /** Le même, décrit en formes simples par le redessin, quand il est arrivé. */
+  croquis: Croquis | null
+  redessin: 'attente' | 'pret' | 'echec'
+  /** Version importée : le redessin sketchnote, ou le dessin d'origine. */
+  style: 'sketchnote' | 'origine'
   ouverte: boolean
 }
+
+/** Redessins demandés en même temps au service : au-delà, ils attendent leur tour. */
+const REDESSINS_DE_FRONT = 4
+
+const enImage = (svg: string) => `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`
+const sketchnote = (carte: Carte, avecTitre: boolean) =>
+  carte.croquis ? rendreSketchnote(carte.croquis, { graine: String(carte.cle), titre: avecTitre ? carte.t : undefined }) : null
 
 type Bilan = { concepts: number; valides: number; sansDessin: number; formationId: string | null; messages: number }
 type Props = { collections: string[]; formations: { id: string; nom: string; statut: string }[] }
@@ -49,6 +64,8 @@ function manques(carte: Carte): string[] {
 export default function Flipchart({ collections, formations }: Props) {
   const feuilles = useRef<Feuille[]>([])
   const prochaineCle = useRef(1)
+  const file = useRef<{ cle: number; dessin: string }[]>([])
+  const enCours = useRef(0)
   const [cartes, setCartes] = useState<Carte[]>([])
   const [lecture, setLecture] = useState<string | null>(null)
   const [erreur, setErreur] = useState<string | null>(null)
@@ -86,17 +103,19 @@ export default function Flipchart({ collections, formations }: Props) {
       }
       feuilles.current.push(feuille)
       const rang = feuilles.current.length - 1
-      setCartes((avant) => [
-        ...avant,
-        ...analyse.concepts.map(({ cadre, ...textes }) => ({
-          ...textes,
-          cle: prochaineCle.current++,
-          feuille: rang,
-          cadre,
-          dessin: cadre ? decouper(feuille, cadre) : null,
-          ouverte: false,
-        })),
-      ])
+      const nouvelles: Carte[] = analyse.concepts.map(({ cadre, ...textes }) => ({
+        ...textes,
+        cle: prochaineCle.current++,
+        feuille: rang,
+        cadre,
+        dessin: cadre ? decouper(feuille, cadre) : null,
+        croquis: null,
+        redessin: 'attente',
+        style: 'sketchnote',
+        ouverte: false,
+      }))
+      setCartes((avant) => [...avant, ...nouvelles])
+      for (const carte of nouvelles) if (carte.dessin) redessiner(carte.cle, carte.dessin)
       setCollection((actuelle) => actuelle || analyse.theme)
     } catch (err) {
       setErreur(err instanceof Error ? err.message : 'La lecture de la photo a échoué.')
@@ -108,10 +127,43 @@ export default function Flipchart({ collections, formations }: Props) {
   const modifier = (cle: number, changement: Partial<Carte>) =>
     setCartes((avant) => avant.map((c) => (c.cle === cle ? { ...c, ...changement } : c)))
 
+  /** Demande le redessin d'un dessin. Le résultat n'est gardé que si le dessin n'a pas changé entre-temps. */
+  function redessiner(cle: number, dessin: string) {
+    file.current.push({ cle, dessin })
+    const avancer = () => {
+      while (enCours.current < REDESSINS_DE_FRONT && file.current.length > 0) {
+        const tache = file.current.shift()!
+        enCours.current++
+        fetch('/api/flipchart/sketchnote', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ dessin: tache.dessin }),
+        })
+          .then(async (reponse) => (reponse.ok ? ((await reponse.json()) as { croquis: Croquis }).croquis : null))
+          .catch(() => null)
+          .then((croquis) => {
+            setCartes((avant) =>
+              avant.map((c) => (c.cle === tache.cle && c.dessin === tache.dessin ? { ...c, croquis, redessin: croquis ? 'pret' : 'echec' } : c))
+            )
+            enCours.current--
+            avancer()
+          })
+      }
+    }
+    avancer()
+  }
+
+  /** Nouveau cadre (ou plus de cadre) : le dessin change, son redessin est à refaire. */
+  function recadrer(carte: Carte, cadre: Cadre | null) {
+    const dessin = cadre ? decouper(feuilles.current[carte.feuille], cadre) : null
+    modifier(carte.cle, { cadre, dessin, croquis: null, redessin: 'attente' })
+    if (dessin) redessiner(carte.cle, dessin)
+  }
+
   function ajouter() {
     setCartes((avant) => [
       ...avant,
-      { ...VIDE, cle: prochaineCle.current++, feuille: feuilles.current.length - 1, cadre: null, dessin: null, ouverte: true },
+      { ...VIDE, cle: prochaineCle.current++, feuille: feuilles.current.length - 1, cadre: null, dessin: null, croquis: null, redessin: 'attente', style: 'sketchnote', ouverte: true },
     ])
   }
 
@@ -133,7 +185,15 @@ export default function Flipchart({ collections, formations }: Props) {
               : destination === 'nouvelle'
                 ? { type: 'nouvelle', nom: nomFormation, date: dateFormation || null }
                 : { type: 'bibliotheque' },
-          concepts: cartes.map((c) => ({ t: c.t, k: c.k, d: c.d, s: c.s, ok: c.ok, ko1: c.ko1, ko2: c.ko2, w: c.w, c: c.c, dessin: c.dessin })),
+          concepts: cartes.map((c) => {
+            // Le redessin part en SVG, avec sa version titrée ; à défaut, le dessin d'origine.
+            const redessine = c.dessin && c.style === 'sketchnote' ? sketchnote(c, false) : null
+            return {
+              t: c.t, k: c.k, d: c.d, s: c.s, ok: c.ok, ko1: c.ko1, ko2: c.ko2, w: c.w, c: c.c,
+              dessin: redessine ?? c.dessin,
+              dessin_titre: redessine ? sketchnote(c, true) : null,
+            }
+          }),
         }),
       })
       const corps = await reponse.json().catch(() => null)
@@ -150,6 +210,7 @@ export default function Flipchart({ collections, formations }: Props) {
   }
 
   const enCadrage = cartes.find((c) => c.cle === cadrage)
+  const enRedessin = cartes.filter((c) => c.dessin && c.redessin === 'attente').length
   const complets = cartes.filter((c) => manques(c).length === 0).length
   const versFormation = destination !== 'bibliotheque'
 
@@ -184,8 +245,8 @@ export default function Flipchart({ collections, formations }: Props) {
         </Link>
         <h1 className="mt-3 text-2xl font-bold text-gray-900">Importer un flipchart</h1>
         <p className="mt-1 text-sm text-gray-600">
-          Photographiez la feuille : chaque dessin et son titre deviennent un concept, avec des textes proposés que vous
-          retravaillez avant de les importer.
+          Photographiez la feuille : chaque dessin et son titre deviennent un concept, avec un pictogramme redessiné et des
+          textes proposés que vous retravaillez avant de les importer.
         </p>
 
         <div className="mt-5 flex flex-col gap-3 sm:flex-row">
@@ -240,11 +301,14 @@ export default function Flipchart({ collections, formations }: Props) {
               {cartes.length} concept(s) à relire <span className="text-sm font-normal text-gray-500">· {complets} complet(s)</span>
             </h2>
             <p className="mt-1 text-sm text-gray-600">
-              Vérifiez chaque dessin : s’il laisse voir une lettre du titre, touchez-le pour resserrer son cadre.
+              Chaque dessin est redessiné au propre, en style sketchnote. Touchez-le pour revoir son cadre dans la photo ; si le
+              redessin ne vous convient pas, relancez-le ou gardez le dessin d’origine.
             </p>
             <ul className="mt-3 space-y-3">
               {cartes.map((carte, rang) => {
                 const reste = manques(carte)
+                const propre = carte.style === 'sketchnote' ? sketchnote(carte, false) : null
+                const attend = Boolean(carte.dessin) && carte.style === 'sketchnote' && carte.redessin === 'attente'
                 return (
                   <li key={carte.cle} className="rounded-xl border border-gray-200 bg-white p-3 shadow-sm">
                     <div className="flex gap-3">
@@ -256,9 +320,19 @@ export default function Flipchart({ collections, formations }: Props) {
                         className="relative flex h-24 w-24 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg border border-gray-200 bg-white disabled:opacity-50"
                       >
                         {carte.dessin ? (
-                          <img src={carte.dessin} alt="" className="h-full w-full object-contain" />
+                          <img
+                            src={propre ? enImage(propre) : carte.dessin}
+                            alt=""
+                            data-style={propre ? 'sketchnote' : 'origine'}
+                            className={`h-full w-full object-contain ${attend ? 'opacity-40' : ''}`}
+                          />
                         ) : (
                           <span className="px-1 text-center text-xs text-gray-500">Pas de dessin</span>
+                        )}
+                        {attend && (
+                          <span className="absolute inset-0 flex items-center justify-center">
+                            <Loader2 className="h-6 w-6 animate-spin text-blue-700" aria-hidden />
+                          </span>
                         )}
                         <span className="absolute bottom-1 right-1 rounded-md bg-gray-900/75 p-1 text-white">
                           <Crop className="h-3.5 w-3.5" aria-hidden />
@@ -279,6 +353,45 @@ export default function Flipchart({ collections, formations }: Props) {
                         </p>
                       </div>
                     </div>
+
+                    {carte.dessin && (
+                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
+                        <div role="group" aria-label="Version du dessin" className="inline-flex overflow-hidden rounded-lg border border-gray-300">
+                          {(
+                            [
+                              ['sketchnote', 'Sketchnote'],
+                              ['origine', 'Dessin d’origine'],
+                            ] as const
+                          ).map(([valeur, libelle]) => (
+                            <button
+                              key={valeur}
+                              type="button"
+                              aria-pressed={carte.style === valeur}
+                              onClick={() => modifier(carte.cle, { style: valeur })}
+                              className={`px-2.5 py-1.5 font-medium ${carte.style === valeur ? 'bg-gray-900 text-white' : 'bg-white text-gray-700 hover:bg-gray-50'}`}
+                            >
+                              {libelle}
+                            </button>
+                          ))}
+                        </div>
+                        {carte.style === 'sketchnote' && carte.redessin !== 'attente' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              modifier(carte.cle, { croquis: null, redessin: 'attente' })
+                              redessiner(carte.cle, carte.dessin!)
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg px-2 py-1.5 font-medium text-blue-700 hover:bg-blue-50"
+                          >
+                            <RefreshCw className="h-3.5 w-3.5" aria-hidden /> Redessiner
+                          </button>
+                        )}
+                        {carte.style === 'sketchnote' && carte.redessin === 'attente' && <span className="text-gray-500">Redessin en cours…</span>}
+                        {carte.style === 'sketchnote' && carte.redessin === 'echec' && (
+                          <span className="text-amber-700">Redessin impossible : le dessin d’origine sera importé.</span>
+                        )}
+                      </div>
+                    )}
 
                     <div className="mt-2 flex items-center justify-between">
                       <button
@@ -461,11 +574,11 @@ export default function Flipchart({ collections, formations }: Props) {
 
               <button
                 type="submit"
-                disabled={envoi}
+                disabled={envoi || enRedessin > 0}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-blue-600 px-4 py-3 text-base font-semibold text-white hover:bg-blue-700 disabled:opacity-50"
               >
                 {envoi && <Loader2 className="h-4 w-4 animate-spin" aria-hidden />}
-                Importer {cartes.length} concept(s)
+                {enRedessin > 0 ? `Redessin de ${enRedessin} dessin(s) en cours…` : `Importer ${cartes.length} concept(s)`}
               </button>
             </form>
           </>
@@ -479,7 +592,7 @@ export default function Flipchart({ collections, formations }: Props) {
           cadre={enCadrage.cadre}
           onFermer={() => setCadrage(null)}
           onValider={(cadre) => {
-            modifier(enCadrage.cle, { cadre, dessin: cadre ? decouper(feuilles.current[enCadrage.feuille], cadre) : null })
+            recadrer(enCadrage, cadre)
             setCadrage(null)
           }}
         />
