@@ -141,7 +141,12 @@ export function associerCadres(concepts: ConceptLu[], reperes: { t: string; cadr
 
 export class ErreurAnalyse extends Error {}
 
-export async function interroger(consigne: string, image: string, reglages: { max_tokens: number; reasoning_effort: string }): Promise<unknown> {
+export async function interroger(
+  consigne: string,
+  image: string,
+  reglages: { max_tokens: number; reasoning_effort: string },
+  message = 'Voici la photo de la feuille.'
+): Promise<unknown> {
   const cle = process.env.CORTECS_API_KEY
   if (!cle) throw new ErreurAnalyse('La lecture des photos n’est pas configurée (clé CORTECS_API_KEY absente).')
 
@@ -159,7 +164,7 @@ export async function interroger(consigne: string, image: string, reglages: { ma
             role: 'user',
             content: [
               { type: 'image_url', image_url: { url: image } },
-              { type: 'text', text: 'Voici la photo de la feuille.' },
+              { type: 'text', text: message },
             ],
           },
         ],

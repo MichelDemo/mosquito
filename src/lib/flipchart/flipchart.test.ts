@@ -3,7 +3,7 @@ import { describe, it } from 'node:test'
 import { associerCadres, type ConceptLu, extraireJson, lireAnalyse, lireCadre } from './analyse'
 import { etatALImport, joursDesRelances, lireDemande } from './import'
 import { nettoyerPixels } from './nettoyage'
-import { lireCroquis, rendreSketchnote } from './sketchnote'
+import { cadrer, type Croquis, lireCroquis, rendreSketchnote } from './sketchnote'
 import { nettoyerSvg } from '../piqure/svg'
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)])
@@ -180,52 +180,103 @@ describe('nettoyage du papier', () => {
 
 describe('redessin sketchnote', () => {
   const brut = {
+    couleur: 'bleu',
+    sol: true,
     formes: [
-      { type: 'ellipse', cx: 50, cy: 40, rx: 20, ry: 20, trait: 'noir', epaisseur: 'gros', fond: 'jaune' },
-      { type: 'ligne', points: [[10, 90], [50, 70], [90, 90]], ferme: false, lisse: true, trait: 'bleu', epaisseur: 'moyen', fond: null },
-      { type: 'texte', texte: ' ? ', x: 50, y: 40, taille: 18, couleur: 'vert' },
+      { type: 'ellipse', cx: 85, cy: 70, rx: 40, ry: 40, fond: 'couleur', volume: true },
+      { type: 'rectangle', x: 40, y: 100, l: 90, h: 40, plat: true },
+      { type: 'trait', points: [[30, 140], [85, 120], [140, 140]], niveau: 'detail', encre: 'gris' },
+      { type: 'fleche', points: [[30, 30], [70, 60]], encre: 'couleur' },
+      { type: 'coche', x: 120, y: 40, taille: 16 },
+      { type: 'profil', x: 30, y: 60, hauteur: 60, regard: 'gauche' },
+      { type: 'personnage', x: 110, y: 60, hauteur: 70 },
+      { type: 'bulle', cx: 90, cy: 60, rx: 30, ry: 20, queue: [60, 95], fond: 'couleur', volume: true },
+      { type: 'texte', texte: ' stop ', x: 85, y: 70, taille: 18, encre: 'noir' },
     ],
   }
+  const croquis = lireCroquis(brut)!
 
-  it('garde les formes connues, borne les coordonnées et écarte le reste', () => {
-    const croquis = lireCroquis({
+  it('garde les formes de la charte, borne les valeurs et écarte le reste', () => {
+    assert.equal(croquis.formes.length, 9)
+    assert.deepEqual([croquis.couleur, croquis.sol], ['bleu', true])
+    const lu = lireCroquis({
+      couleur: 'fuchsia',
       formes: [
-        ...brut.formes,
-        { type: 'ligne', points: [[-20, 500], [50, 50]], trait: 'fuchsia', fond: 'rouge' },
-        { type: 'ligne', points: [[1, 1]], trait: 'noir' },
-        { type: 'ligne', points: [[1, 1], [2, 2]] },
+        { type: 'contour', points: [[-20, 500], [50, 50], [90, 10]], fond: 'arc-en-ciel', niveau: 'énorme' },
+        { type: 'contour', points: [[1, 1], [2, 2]] },
+        { type: 'trait', points: [[1, 1]] },
         { type: 'image', href: 'https://x.test/a.png' },
         { type: 'texte', texte: 'un texte beaucoup trop long pour un dessin', x: 1, y: 1 },
         'n’importe quoi',
       ],
     })!
-    assert.equal(croquis.formes.length, 5)
-    const ligne = croquis.formes[3]
-    assert.ok(ligne.type === 'ligne' && ligne.trait === null && ligne.fond === 'rouge')
-    assert.deepEqual(ligne.type === 'ligne' && ligne.points[0], [0, 100])
-    const texte = croquis.formes[4]
-    assert.ok(texte.type === 'texte' && texte.texte.length <= 14)
+    assert.equal(lu.couleur, 'jaune') // couleur par défaut de la charte
+    assert.equal(lu.formes.length, 2)
+    const contour = lu.formes[0]
+    assert.ok(contour.type === 'contour' && contour.fond === null && contour.niveau === 'principal')
+    assert.deepEqual(contour.type === 'contour' && contour.points[0], [0, 170])
+    assert.ok(lu.formes[1].type === 'texte' && lu.formes[1].texte.length <= 16)
     assert.equal(lireCroquis({ formes: [] }), null)
     assert.equal(lireCroquis('rien'), null)
   })
 
   it('rend toujours la même image pour un même croquis', () => {
-    const croquis = lireCroquis(brut)!
     assert.equal(rendreSketchnote(croquis, { graine: 'a' }), rendreSketchnote(croquis, { graine: 'a' }))
     assert.notEqual(rendreSketchnote(croquis, { graine: 'a' }), rendreSketchnote(croquis, { graine: 'b' }))
   })
 
-  it('ne nomme le concept que dans la version avec ruban', () => {
-    const croquis = lireCroquis(brut)!
+  it('est carré sans ruban, plus haut avec, et le dessin est le même dans les deux', () => {
     const sans = rendreSketchnote(croquis, { graine: 'a' })
-    const avec = rendreSketchnote(croquis, { graine: 'a', titre: 'Écoute <active> & "calme"' })
-    assert.equal(/ÉCOUTE/.test(sans), false)
-    assert.ok(avec.includes('ÉCOUTE &lt;ACTIVE&gt; &amp; &quot;CALME&quot;'))
-    assert.ok(sans.includes('>?</text>'))
+    const avec = rendreSketchnote(croquis, { graine: 'a', titre: 'Calme' })
+    assert.ok(sans.includes('viewBox="0 0 348 348"'))
+    assert.ok(avec.includes('viewBox="0 0 348 364"'))
+    // Sans ruban, le fichier se termine par le groupe du dessin : on le retrouve tel quel avec ruban.
+    const dessin = sans.slice(sans.indexOf('<g transform'), sans.lastIndexOf('</svg>'))
+    assert.ok(dessin.length > 1000 && avec.includes(dessin))
+  })
+
+  it('trace des formes pleines, sans trait d’épaisseur constante ni police à charger', () => {
+    const svg = rendreSketchnote(croquis, { graine: 'a', titre: 'Écoute active' })
+    assert.equal(/stroke-width|<text|font-family|<image|<style/.test(svg), false)
+    assert.ok(svg.includes('#3B8FE0') && svg.includes('#C2DFF7')) // les deux tons du bleu
+    assert.ok(svg.includes('#E5352B')) // le cadre
+  })
+
+  it('ne peut pas nommer le concept dans la version sans ruban', () => {
+    // Les lettres sont des tracés : le titre n'existe nulle part en clair, et la version sans
+    // ruban a exactement les tracés du dessin, rien de plus.
+    const sans = rendreSketchnote(croquis, { graine: 'a' })
+    const avec = rendreSketchnote(croquis, { graine: 'a', titre: 'Calme' })
+    assert.equal(/calme/i.test(sans + avec), false)
+    assert.ok(avec.length > sans.length + 1000)
+  })
+
+  it('met un long titre sur deux lignes plutôt que de l’écrire trop petit', () => {
+    const lettres = (titre: string) => {
+      const svg = rendreSketchnote(croquis, { graine: 'a', titre })
+      const ys = new Set(Array.from(svg.slice(svg.lastIndexOf('#F6E9BC')).matchAll(/translate\([\d.-]+ ([\d.-]+)\)/g), (m) => m[1]))
+      return ys.size
+    }
+    assert.equal(lettres('Calme'), 1)
+    assert.equal(lettres('Reconnaître la difficulté de l’autre'), 2)
+  })
+
+  it('ramène dans la zone du sujet un dessin qui déborde, et agrandit un dessin trop petit', () => {
+    const emprise = (c: Croquis) => {
+      const f = c.formes[0]
+      return f.type === 'ellipse' ? [f.cx - f.rx, f.cx + f.rx, f.cy - f.ry, f.cy + f.ry] : []
+    }
+    const hors = cadrer(lireCroquis({ formes: [{ type: 'ellipse', cx: 85, cy: 20, rx: 80, ry: 20 }] })!)
+    const [g, d, h, b] = emprise(hors)
+    assert.ok(g >= 17.9 && d <= 152.1 && h >= 17.9 && b <= 146.1)
+    const petit = cadrer(lireCroquis({ formes: [{ type: 'ellipse', cx: 30, cy: 30, rx: 10, ry: 10 }] })!)
+    const [g2, d2] = emprise(petit)
+    assert.ok(d2 - g2 > 30 && Math.abs((g2 + d2) / 2 - 85) < 0.01)
+    const bien = lireCroquis({ formes: [{ type: 'ellipse', cx: 85, cy: 82, rx: 60, ry: 60 }] })!
+    assert.equal(cadrer(bien), bien)
   })
 
   it('traverse intact le nettoyage des pictogrammes importés', () => {
-    const croquis = lireCroquis(brut)!
     for (const titre of [undefined, 'Calme']) {
       const svg = rendreSketchnote(croquis, { graine: 'a', titre })
       assert.equal(nettoyerSvg(svg, { sansLibelle: !titre }), svg)
@@ -233,7 +284,6 @@ describe('redessin sketchnote', () => {
   })
 
   it('accepte le redessin à l’import, avec sa version titrée', () => {
-    const croquis = lireCroquis(brut)!
     const lecture = lireDemande({
       collection: 'C',
       concepts: [{ ...complet, dessin: rendreSketchnote(croquis, { graine: 'a' }), dessin_titre: rendreSketchnote(croquis, { graine: 'a', titre: 'Écoute' }) }],
