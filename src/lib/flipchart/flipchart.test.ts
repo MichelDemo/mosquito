@@ -3,6 +3,8 @@ import { describe, it } from 'node:test'
 import { associerCadres, type ConceptLu, extraireJson, lireAnalyse, lireCadre } from './analyse'
 import { etatALImport, joursDesRelances, lireDemande } from './import'
 import { nettoyerPixels } from './nettoyage'
+import { lireCroquis, rendreSketchnote } from './sketchnote'
+import { nettoyerSvg } from '../piqure/svg'
 
 const PNG = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(16)])
 const DESSIN = `data:image/png;base64,${PNG.toString('base64')}`
@@ -98,7 +100,8 @@ describe('demande d’import', () => {
     assert.ok(lecture.ok)
     assert.deepEqual(lecture.demande.destination, { type: 'bibliotheque' })
     assert.equal(lecture.demande.valider, false)
-    assert.ok(lecture.demande.concepts[0].dessin?.equals(PNG))
+    assert.ok(lecture.demande.concepts[0].dessin?.contenu.equals(PNG))
+    assert.equal(lecture.demande.concepts[0].dessin?.format, 'png')
   })
 
   it('refuse une collection vide, un concept sans titre, deux titres identiques', () => {
@@ -136,10 +139,11 @@ describe('demande d’import', () => {
   })
 
   it('ne valide qu’un concept complet, avec son dessin, et sur demande', () => {
-    assert.equal(etatALImport({ ...complet, dessin: PNG }, true), 'valide')
-    assert.equal(etatALImport({ ...complet, dessin: PNG }, false), 'brouillon')
-    assert.equal(etatALImport({ ...complet, dessin: null }, true), 'brouillon')
-    assert.equal(etatALImport({ ...complet, w: ' ', dessin: PNG }, true), 'brouillon')
+    const dessin = { format: 'png' as const, contenu: PNG }
+    assert.equal(etatALImport({ ...complet, dessin, dessinTitre: null }, true), 'valide')
+    assert.equal(etatALImport({ ...complet, dessin, dessinTitre: null }, false), 'brouillon')
+    assert.equal(etatALImport({ ...complet, dessin: null, dessinTitre: null }, true), 'brouillon')
+    assert.equal(etatALImport({ ...complet, w: ' ', dessin, dessinTitre: null }, true), 'brouillon')
   })
 
   it('planifie trois piqûres : le jour dit, puis un et trois mois plus tard', () => {
@@ -171,5 +175,74 @@ describe('nettoyage du papier', () => {
     }
     const [r, v, b] = lire(240, 203)
     assert.ok(r > 150 && v < 90 && b < 90, `trait rouge perdu : ${[r, v, b]}`)
+  })
+})
+
+describe('redessin sketchnote', () => {
+  const brut = {
+    formes: [
+      { type: 'ellipse', cx: 50, cy: 40, rx: 20, ry: 20, trait: 'noir', epaisseur: 'gros', fond: 'jaune' },
+      { type: 'ligne', points: [[10, 90], [50, 70], [90, 90]], ferme: false, lisse: true, trait: 'bleu', epaisseur: 'moyen', fond: null },
+      { type: 'texte', texte: ' ? ', x: 50, y: 40, taille: 18, couleur: 'vert' },
+    ],
+  }
+
+  it('garde les formes connues, borne les coordonnées et écarte le reste', () => {
+    const croquis = lireCroquis({
+      formes: [
+        ...brut.formes,
+        { type: 'ligne', points: [[-20, 500], [50, 50]], trait: 'fuchsia', fond: 'rouge' },
+        { type: 'ligne', points: [[1, 1]], trait: 'noir' },
+        { type: 'ligne', points: [[1, 1], [2, 2]] },
+        { type: 'image', href: 'https://x.test/a.png' },
+        { type: 'texte', texte: 'un texte beaucoup trop long pour un dessin', x: 1, y: 1 },
+        'n’importe quoi',
+      ],
+    })!
+    assert.equal(croquis.formes.length, 5)
+    const ligne = croquis.formes[3]
+    assert.ok(ligne.type === 'ligne' && ligne.trait === null && ligne.fond === 'rouge')
+    assert.deepEqual(ligne.type === 'ligne' && ligne.points[0], [0, 100])
+    const texte = croquis.formes[4]
+    assert.ok(texte.type === 'texte' && texte.texte.length <= 14)
+    assert.equal(lireCroquis({ formes: [] }), null)
+    assert.equal(lireCroquis('rien'), null)
+  })
+
+  it('rend toujours la même image pour un même croquis', () => {
+    const croquis = lireCroquis(brut)!
+    assert.equal(rendreSketchnote(croquis, { graine: 'a' }), rendreSketchnote(croquis, { graine: 'a' }))
+    assert.notEqual(rendreSketchnote(croquis, { graine: 'a' }), rendreSketchnote(croquis, { graine: 'b' }))
+  })
+
+  it('ne nomme le concept que dans la version avec ruban', () => {
+    const croquis = lireCroquis(brut)!
+    const sans = rendreSketchnote(croquis, { graine: 'a' })
+    const avec = rendreSketchnote(croquis, { graine: 'a', titre: 'Écoute <active> & "calme"' })
+    assert.equal(/ÉCOUTE/.test(sans), false)
+    assert.ok(avec.includes('ÉCOUTE &lt;ACTIVE&gt; &amp; &quot;CALME&quot;'))
+    assert.ok(sans.includes('>?</text>'))
+  })
+
+  it('traverse intact le nettoyage des pictogrammes importés', () => {
+    const croquis = lireCroquis(brut)!
+    for (const titre of [undefined, 'Calme']) {
+      const svg = rendreSketchnote(croquis, { graine: 'a', titre })
+      assert.equal(nettoyerSvg(svg, { sansLibelle: !titre }), svg)
+    }
+  })
+
+  it('accepte le redessin à l’import, avec sa version titrée', () => {
+    const croquis = lireCroquis(brut)!
+    const lecture = lireDemande({
+      collection: 'C',
+      concepts: [{ ...complet, dessin: rendreSketchnote(croquis, { graine: 'a' }), dessin_titre: rendreSketchnote(croquis, { graine: 'a', titre: 'Écoute' }) }],
+    })
+    assert.ok(lecture.ok)
+    assert.equal(lecture.demande.concepts[0].dessin?.format, 'svg')
+    assert.equal(lecture.demande.concepts[0].dessinTitre?.format, 'svg')
+    const piege = lireDemande({ collection: 'C', concepts: [{ ...complet, dessin: '<svg xmlns="http://www.w3.org/2000/svg" onload="x()"><script>x()</script><path d="M0 0"/></svg>' }] })
+    assert.ok(piege.ok)
+    assert.equal(/script|onload/.test(piege.demande.concepts[0].dessin!.contenu.toString()), false)
   })
 })

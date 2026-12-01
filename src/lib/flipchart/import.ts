@@ -30,7 +30,10 @@ export type Destination =
   | { type: 'formation'; id: string }
   | { type: 'nouvelle'; nom: string; date: string | null }
 
-export type ConceptAImporter = TextesConcept & { dessin: Buffer | null }
+import type { FichierPicto } from '@/lib/piqure/svg'
+
+/** `dessin` : montré pendant le quiz, sans rien qui le nomme. `dessinTitre` : le même, avec son titre. */
+export type ConceptAImporter = TextesConcept & { dessin: FichierPicto | null; dessinTitre: FichierPicto | null }
 
 export type DemandeImport = {
   collection: string
@@ -45,6 +48,19 @@ export type DemandeImport = {
 
 const entier = (v: unknown, defaut: number, min: number, maxi: number) =>
   typeof v === 'number' && Number.isInteger(v) && v >= min && v <= maxi ? v : defaut
+
+/**
+ * Dessin envoyé par l'écran : un PNG (data URL) découpé dans la photo, ou le SVG du redessin
+ * « sketchnote ». Le SVG est reconstruit par la liste blanche des pictogrammes, comme tout SVG importé.
+ */
+function lireDessin(valeur: unknown, sansLibelle: boolean): FichierPicto | null | 'illisible' {
+  if (typeof valeur !== 'string' || !valeur) return null
+  const png = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(valeur)
+  const octets = png ? Buffer.from(png[1], 'base64') : valeur.startsWith('<svg') ? Buffer.from(valeur, 'utf8') : null
+  const fichier = octets ? preparerPicto(octets, { sansLibelle }) : null
+  if (!fichier || 'erreur' in fichier || (png && fichier.format !== 'png')) return 'illisible'
+  return fichier
+}
 
 /** Corps de la requête → demande d'import, ou le message d'erreur à montrer au formateur. */
 export function lireDemande(json: unknown): { ok: true; demande: DemandeImport } | { ok: false; erreur: string } {
@@ -69,16 +85,12 @@ export function lireDemande(json: unknown): { ok: true; demande: DemandeImport }
     ) as TextesConcept
     if (!textes.t) return { ok: false, erreur: `Le concept n° ${i + 1} n’a pas de titre.` }
 
-    let dessin: Buffer | null = null
-    if (typeof c.dessin === 'string' && c.dessin) {
-      const donnees = /^data:image\/png;base64,([A-Za-z0-9+/=]+)$/.exec(c.dessin)
-      const fichier = donnees ? preparerPicto(Buffer.from(donnees[1], 'base64'), { sansLibelle: true }) : null
-      if (!fichier || 'erreur' in fichier || fichier.format !== 'png') {
-        return { ok: false, erreur: `Le dessin de « ${textes.t} » est illisible ou trop lourd. Réduisez son cadre.` }
-      }
-      dessin = fichier.contenu
+    const dessin = lireDessin(c.dessin, true)
+    const dessinTitre = lireDessin(c.dessin_titre, false)
+    if (dessin === 'illisible' || dessinTitre === 'illisible') {
+      return { ok: false, erreur: `Le dessin de « ${textes.t} » est illisible ou trop lourd. Réduisez son cadre.` }
     }
-    concepts.push({ ...textes, dessin })
+    concepts.push({ ...textes, dessin, dessinTitre: dessin ? dessinTitre : null })
   }
   const titres = concepts.map((c) => c.t.toLowerCase())
   const doublon = titres.find((t, i) => titres.indexOf(t) !== i)
@@ -156,7 +168,7 @@ export async function importerFlipchart(
       const ids: string[] = []
       let valides = 0
       for (const concept of demande.concepts) {
-        const { dessin, ...textes } = concept
+        const { dessin, dessinTitre, ...textes } = concept
         const etat = etatALImport(concept, demande.valider)
         if (etat === 'valide') valides++
         const [cree] = await tx
@@ -171,7 +183,14 @@ export async function importerFlipchart(
           .returning({ id: topics.id })
         ids.push(cree.id)
         if (dessin) {
-          await tx.insert(pictos).values({ topic_id: cree.id, sans_libelle: dessin, format: 'png', origine: 'Photo de flipchart' })
+          await tx.insert(pictos).values({
+            topic_id: cree.id,
+            sans_libelle: dessin.contenu,
+            format: dessin.format,
+            avec_libelle: dessinTitre?.contenu ?? null,
+            format_avec: dessinTitre?.format ?? null,
+            origine: dessin.format === 'svg' ? 'Flipchart redessiné' : 'Photo de flipchart',
+          })
         }
       }
       await tx
