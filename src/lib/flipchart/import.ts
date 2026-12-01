@@ -14,14 +14,13 @@ import {
 import { colonnesDuConcept } from '@/lib/piqure/bibliotheque'
 import { champsManquants } from '@/lib/piqure/support'
 import { preparerPicto } from '@/lib/piqure/svg'
+import { MAX_MESSAGES_PAR_FORMATION, MAX_SUJETS_PAR_FORMATION } from '@/lib/limites'
 import { isUuid } from '@/lib/uuid'
 
 // Import des concepts relus depuis une photo de flipchart : ils entrent dans une collection de
 // la bibliothèque, avec leur dessin, et peuvent être planifiés dans une formation.
 
-export const MAX_CONCEPTS_PAR_IMPORT = 30
-export const MAX_SUJETS_PAR_FORMATION = 15
-export const MAX_MESSAGES_PAR_FORMATION = 45
+export const MAX_CONCEPTS_PAR_IMPORT = 50
 const RELANCES = 3
 const CLES = ['t', 'k', 'd', 's', 'ok', 'ko1', 'ko2', 'w', 'c'] as const
 

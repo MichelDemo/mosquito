@@ -1,5 +1,6 @@
 'use client'
 
+import { MAX_MESSAGES_PAR_FORMATION } from '@/lib/limites'
 import { useState, useEffect } from 'react'
 import { useRouter } from 'next/navigation'
 import { X, Plus, Save } from 'lucide-react'
@@ -19,7 +20,7 @@ interface Props {
   messageCount: number
 }
 
-const MAX_MESSAGES = 45
+const MAX_MESSAGES = MAX_MESSAGES_PAR_FORMATION
 
 export default function AddMessageModal({ formationId, messageCount }: Props) {
   const router = useRouter()

@@ -1,6 +1,7 @@
 'use client'
 
 import { useState } from 'react'
+import { MAX_SUJETS_PAR_FORMATION } from '@/lib/limites'
 import { useRouter } from 'next/navigation'
 import { useForm, useFieldArray } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
@@ -176,13 +177,13 @@ function StepTopics({
   return (
     <div className="space-y-3">
       <p className="text-sm text-gray-500">
-        Sélectionnez jusqu'à 15 topics à inclure dans cette formation.{' '}
-        <span className="font-medium text-blue-600">{selected.length}/15 sélectionné(s)</span>
+        Sélectionnez jusqu'à {MAX_SUJETS_PAR_FORMATION} topics à inclure dans cette formation.{' '}
+        <span className="font-medium text-blue-600">{selected.length}/{MAX_SUJETS_PAR_FORMATION} sélectionné(s)</span>
       </p>
       <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
         {topics.map((topic) => {
           const isSelected = selected.includes(topic.id)
-          const isDisabled = !isSelected && selected.length >= 15
+          const isDisabled = !isSelected && selected.length >= MAX_SUJETS_PAR_FORMATION
           return (
             <label
               key={topic.id}
@@ -509,7 +510,7 @@ export default function NouvelleFormationPage() {
       if (prev.includes(id)) {
         return prev.filter((x) => x !== id)
       }
-      if (prev.length >= 15) return prev
+      if (prev.length >= MAX_SUJETS_PAR_FORMATION) return prev
       return [...prev, id]
     })
   }

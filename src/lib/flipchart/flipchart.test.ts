@@ -129,10 +129,10 @@ describe('demande d’import', () => {
     assert.equal(nouvelle.demande.premierJour, 2)
   })
 
-  it('limite à quinze les concepts envoyés dans une formation', () => {
-    const seize = Array.from({ length: 16 }, (_, i) => ({ ...complet, t: `Concept ${i}` }))
-    assert.equal(lireDemande({ collection: 'C', concepts: seize }).ok, true)
-    assert.equal(lireDemande({ collection: 'C', concepts: seize, destination: { type: 'nouvelle', nom: 'F' } }).ok, false)
+  it('accepte jusqu’à cinquante concepts, vers une formation aussi, et pas un de plus', () => {
+    const concepts = (nombre: number) => Array.from({ length: nombre }, (_, i) => ({ ...complet, t: `Concept ${i}` }))
+    assert.equal(lireDemande({ collection: 'C', concepts: concepts(50), destination: { type: 'nouvelle', nom: 'F' } }).ok, true)
+    assert.equal(lireDemande({ collection: 'C', concepts: concepts(51) }).ok, false)
   })
 
   it('ne valide qu’un concept complet, avec son dessin, et sur demande', () => {
